@@ -13,6 +13,29 @@ See [`RELEASE.md`](RELEASE.md) for publication and verification procedures.
   without authentication accepts any key. A base URL with a query or a
   fragment, or one that ends in `?` or `#`, is refused.
 
+- Recover when a Workspace document changes size while it is opening or syncing.
+  Keep unsaved editor text in place when the connection resumes.
+
+- Update the server's pinned headless Chrome runtime to stable 158.0.8127.88
+  on both Linux architectures, preserving complete browser payloads and licenses.
+
+- Recover background Journal, Reflection, and Memory review work automatically
+  when it is safe to retry. In Server Admin → Memory, **Recover all memory** lets
+  an operator authorize fresh provider calls for stuck work across all Rooms and
+  see what each processor queued or kept on hold. Assessment continues in
+  batches after the tab closes or the server restarts. After a processor reports an
+  unavailable result, another operator can start a fresh assessment. Retrying
+  an unconfirmed click in the same browser tab preserves its authorization.
+  If Journal compaction inputs change before dispatch, the Memory screen shows
+  the hold. A fresh click can authorize the current inputs when they qualify for
+  server funding. Editing or deleting a source message also prevents an approved
+  Journal extraction from sending the old transcript to the provider.
+  Memory review checks the revisions of all approved source messages immediately
+  before dispatch and holds the review if any message was edited or deleted.
+
+- Let Room Journal rebuilds continue after a rebuilt observation replaces
+  an earlier one, so Reflection can retire work for the old Journal.
+
 - Keep MindSwapper's request reference and recognized stream error reason
   when a response fails, so the failed attempt can be traced from Costs.
 
@@ -286,6 +309,18 @@ See [`RELEASE.md`](RELEASE.md) for publication and verification procedures.
   paperclip and file drop also accept Word, Excel and PowerPoint as Workspace
   documents, with the same Room access checks as PDF attachments.
 
+- `bun run dev-stack` reaches its ready state on Windows without a host
+  PostgreSQL client or POSIX shell: runtime acceptance authenticates each
+  database role in-process on the instance's published port, with the same
+  credentialed and fail-closed checks.
+- `server-start` waits for a slow first boot while the server process is
+  alive, fails at once if it exits, and no longer leaves a booting server
+  running after a timeout: it starts the server process itself and holds its
+  PID from the start.
+- On Windows, private file operations name the required PowerShell 7 location
+  when `pwsh.exe` is not there, instead of failing with only "Private
+  filesystem operation failed". A Microsoft Store installation is not at that
+  location.
 - Windows x64 source builds produce a Desktop installer with bundled Bun and
   the private Relay Host for connecting to a Nautilo server.
   ACP-backed local agents remain unavailable on Windows until process-tree
