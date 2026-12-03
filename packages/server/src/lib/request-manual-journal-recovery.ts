@@ -47,6 +47,7 @@ export interface ManualJournalRecoveryInput {
   readonly page?: Readonly<{
     readonly after: string | null;
     readonly limit: number;
+    onCandidate?(cursor: string): void;
   }>;
 }
 
@@ -271,11 +272,21 @@ async function queueCandidate(
         eq(roomJournalBatches.id, candidate.workId),
         eq(roomJournalBatches.roomId, candidate.roomId),
       )).limit(1).for("update", { of: roomJournalBatches });
+      // The retired worker advanced attempt_count before replay safety. When
+      // that pre-wire check blocked, it stamped the new start as the failure
+      // time but retained the preceding attempt coordinate.
+      const legacyPredispatchUnknown = batch !== undefined
+        && batch.errorCode === "provider_outcome_unknown"
+        && batch.attemptCount > 1
+        && batch.lastErrorAttempt === batch.attemptCount - 1
+        && batch.startedAt !== null
+        && batch.lastErrorAt?.getTime() === batch.startedAt.getTime();
       if (!batch || batch.status !== "failed"
         || (batch.errorCode !== "provider_outcome_unknown"
           && batch.errorCode !== "invalid_output")
         || batch.attemptCount !== candidate.observedAttempt
-        || batch.lastErrorAttempt !== candidate.observedAttempt
+        || (batch.lastErrorAttempt !== candidate.observedAttempt
+          && !legacyPredispatchUnknown)
         || batch.lastErrorAt?.getTime() !== candidate.observedFailureAt.getTime()
         || batch.lastErrorModelId === null) return "held";
       if (batch.errorCode === "invalid_output") {
@@ -522,7 +533,21 @@ export async function requestManualJournalRecovery(
           exists(spentExtractionRecovery),
         ),
       ),
-      eq(roomJournalBatches.lastErrorAttempt, roomJournalBatches.attemptCount),
+      or(
+        eq(roomJournalBatches.lastErrorAttempt, roomJournalBatches.attemptCount),
+        // Discover the exact retired-worker pre-dispatch stamp so its locked
+        // recheck can either issue one explicit grant or count an honest hold.
+        and(
+          eq(roomJournalBatches.errorCode, "provider_outcome_unknown"),
+          gt(roomJournalBatches.attemptCount, 1),
+          eq(
+            roomJournalBatches.lastErrorAttempt,
+            sql<number>`${roomJournalBatches.attemptCount} - 1`,
+          ),
+          isNotNull(roomJournalBatches.startedAt),
+          eq(roomJournalBatches.lastErrorAt, roomJournalBatches.startedAt),
+        ),
+      ),
       lte(roomJournalBatches.lastErrorAt, input.observedThrough),
     )).orderBy(asc(roomJournalBatches.roomId), asc(roomJournalBatches.id));
     const extraction = page?.phase === "compaction"
@@ -584,6 +609,8 @@ export async function requestManualJournalRecovery(
     let queued = 0;
     let held = 0;
     for (const candidate of candidates) {
+      input.page?.onCandidate?.(candidate.workKind === "extraction"
+        ? `extraction:${candidate.roomId}:${candidate.workId}` : `compaction:${candidate.roomId}`);
       const outcome = await queueCandidate(tx, candidate, input);
       if (outcome === "queued") queued += 1;
       else if (outcome === "held") held += 1;

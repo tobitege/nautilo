@@ -1,9 +1,10 @@
-// Exact reviewed source-call snapshot after filesystem helper consolidation,
-// operator/runtime changes, and accounting diagnostics. Unresolved payload
-// evidence remains explicit release-blocking alarm debt in the review manifest.
+// Exact reviewed source-call snapshot after public source changes through
+// November 30. The full daemon environment, unresolved credential transport,
+// and OfficeCLI scratch payloads remain explicit release-blocking alarm debt
+// in the review manifest.
 export const SOURCE_ALARM_BASELINE = {
-  "count": 3432,
-  "sha256": "505780e47136fb93869905b69bf68aea5f26388f0a35626f5f23028867873a7a"
+  "count": 3370,
+  "sha256": "76f78e1c85033c48a09e27f89d938ac032849e3338d5166db784a35d5c3fc089"
 } as const;
 
 // The complete immutable migration tree includes the reviewed protected-Task
@@ -23,10 +24,10 @@ export const SOURCE_ALARM_BASELINE = {
 // migration inventory pins those exact generated SQL and snapshot bytes and
 // proves the earlier schema/snapshot tree remains byte-identical without a DB.
 export const MIGRATION_TREE_BASELINE = {
-  "migrations": 404,
-  "snapshots": 375,
-  "tip": 403,
-  "sha256": "0ffa311affb5cec7e9c4ff6202ba557beab548fe4f18488a8b26250bcbdf7f62"
+  "migrations": 407,
+  "snapshots": 378,
+  "tip": 406,
+  "sha256": "54bdd170dc5ae8a01948990258d10c76c673dda661f06ef1f20648e2f2cbae57"
 } as const;
 
 /**
@@ -92,13 +93,20 @@ export const MIGRATION_TREE_BASELINE = {
 // remove an unspent extraction grant when its source disappears.
 // A Memory review records when the approved transcript snapshot changes.
 // Only the funding check on the claimed turns can replace a typed commitment.
+// Recovery continuity adds disposable integration fixtures for cold authority
+// traversal and exact metadata-only production claims/expiry cleanup. The
+// fixture runner refuses non-test-looking databases, and its product-like
+// source values are fixed synthetic evidence. Three new warnings are fixed
+// literals without caught exceptions, identifiers, content, or provider data.
+// Journal scan continuation and two Memory capacity rechecks update only scheduling metadata.
+// Disabled source-owner holds persist only source coordinates and scheduling state.
 export const DATABASE_WRITER_BASELINE = {
-  "count": 1712,
-  "insert": 539,
-  "update": 961,
-  "delete": 194,
-  "unresolved": 18,
-  "sha256": "22ac7a0d977dac05f138f446f9995eea1baf615055a58be5e8ee4b0e91d376cd"
+  "count": 1770,
+  "insert": 556,
+  "update": 995,
+  "delete": 200,
+  "unresolved": 19,
+  "sha256": "2b430e2828a4eb1f17b37df42f8ffe4d99584e9f04be1b7aad53acafb8118515"
 } as const;
 
 /**

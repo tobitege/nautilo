@@ -13,11 +13,39 @@ See [`RELEASE.md`](RELEASE.md) for publication and verification procedures.
   without authentication accepts any key. A base URL with a query or a
   fragment, or one that ends in `?` or `#`, is refused.
 
+- Show single line breaks in messages people send on Desktop and in the browser,
+  while keeping Markdown formatting.
+
+- Update the server and Relay WebSocket client to ws 8.23.0 and keep nested
+  production WebSocket dependencies on the same patched release.
+
+- Reflection can verify an intact oversized Room message or Memory entry without
+  sending its body to a model. Journal rebuilds can advance when older events
+  fill the prompt. Stenographer shows when extraction is waiting for a disabled
+  source owner and resumes eligible work when access returns.
+
+- Find text in the visual HTML editor, including labels in inline charts. Use Select element and the trash button to remove a link, figure, or enclosing group, with Undo.
+
+- Update process-spawning dependencies to the patched cross-spawn 7.1.0 release.
+
+- Delete a heading with the HTML text editor’s trash button and restore it with Undo.
+
+- Open Markdown containing numeric comparisons such as `<1%` in the rich-text
+  editor. Opening a document preserves its saved source until an edit is made.
+
+- Fix local Compose installation and retries that failed before owner setup
+  with a private filesystem error.
+
 - Recover when a Workspace document changes size while it is opening or syncing.
   Keep unsaved editor text in place when the connection resumes.
 
 - Update the server's pinned headless Chrome runtime to stable 158.0.8127.88
   on both Linux architectures, preserving complete browser payloads and licenses.
+
+- Memory recovery continues in other Rooms and on independent turns when one
+  source is missing or a Room is busy. Reflection can resume large access checks
+  after a restart. Server Admin shows the last recovery request alongside current
+  progress and outstanding holds for each processor.
 
 - Recover background Journal, Reflection, and Memory review work automatically
   when it is safe to retry. In Server Admin → Memory, **Recover all memory** lets

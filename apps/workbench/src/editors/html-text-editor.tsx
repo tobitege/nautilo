@@ -5,7 +5,7 @@ import {
   REDO_COMMAND, UNDO_COMMAND, SKIP_DOM_SELECTION_TAG, SKIP_SCROLL_INTO_VIEW_TAG, type EditorState, type LexicalEditor,
 } from "@mdxeditor/lexical";
 import { registerPlainText } from "@mdxeditor/lexical-plain-text";
-import { applyHtmlRegionTexts, buildHtmlTextModel, deleteHtmlParagraph, type HtmlTextModel, type HtmlTextRegion } from "./html-text-model";
+import { applyHtmlRegionTexts, buildHtmlTextModel, deleteHtmlTextBlock, type HtmlDeletableBlockKind, type HtmlElementTarget, type HtmlTextModel, type HtmlTextRegion } from "./html-text-model";
 import { insertHtmlTextBreak } from "./html-text-breaks";
 import { htmlPageLinkTargets, prepareHtmlPageLinkTarget } from "./html-page-links";
 import { HtmlTextDocumentHistory, type HtmlTextHistoryView } from "./html-text-history";
@@ -14,6 +14,9 @@ import { HtmlFormattingToolbar, type HtmlFormattingMark, type HtmlFormattingSele
 import { describeHtmlFormatting, emptyHtmlFormattingSelection, mapHtmlSourceOwners } from "./html-formatting-selection";
 import { applyHtmlFormatting, htmlFormattingLinkRange, insertHtmlTextAfterAnnotation, normalizeHtmlLinkUrl, type HtmlFormattingAction } from "./html-text-formatting";
 import { $htmlTextSelectionOffsets, $htmlTextSelectionAtOffsets, captureHtmlDomSelection, type HtmlTextSelectionOffsets } from "./html-text-selection";
+
+import { HtmlDocumentFind } from "./html-document-find";
+import { installHtmlElementPicker } from "./html-element-picker";
 
 export type HtmlTextEditorProps = {
   value: string;
@@ -27,6 +30,9 @@ export type HtmlTextEditorProps = {
 // Parent-owned editing code can access this frame; authored scripts never can.
 const EDIT_CSP = "default-src 'none'; script-src 'none'; style-src 'unsafe-inline'; img-src data: blob:; font-src data:; connect-src 'none'; frame-src 'none'; object-src 'none'; base-uri 'none'; form-action 'none'";
 const EDIT_STYLE = `
+::highlight(nautilo-find) { background-color: #ffcf48; color: #171717; }
+[data-nautilo-html-picking] * { cursor: pointer !important; }
+[data-nautilo-html-picked] { outline: 3px solid #6554eb !important; outline-offset: 2px !important; }
 html { scroll-behavior: auto !important; }
 [data-nautilo-html-region] { cursor: text; }
 [data-nautilo-html-region]:empty { min-height: 1em; }
@@ -51,8 +57,16 @@ export function HtmlTextEditor({ value, onChange, onSave, history: sharedHistory
   const liveSession = useRef(session);
   const initializeFrameRef = useRef<() => void>(() => {});
   const [formatSelection, setFormatSelection] = useState<HtmlFormattingSelection>(emptyHtmlFormattingSelection);
-  const [canDeleteParagraph, setCanDeleteParagraph] = useState(false);
-  const deleteParagraphRef = useRef<() => void>(() => {});
+  const [deletableKind, setDeletableKind] = useState<HtmlDeletableBlockKind | null>(null);
+  const [picking, setPicking] = useState(false);
+  const [choices, setChoices] = useState<HtmlElementTarget[]>([]);
+  const [picked, setPicked] = useState<HtmlElementTarget>();
+  const [findOpen, setFindOpen] = useState(false);
+  const [frameDoc, setFrameDoc] = useState<Document | null>(null);
+  const container = useRef<HTMLDivElement>(null);
+  const scrollOnLoad = useRef<{ x: number; y: number } | null>(null);
+  const findButton = useRef<HTMLButtonElement>(null);
+  const deleteBlockRef = useRef<() => void>(() => {});
   const [linkDialog, setLinkDialog] = useState<HtmlLinkDialogState | null>(null);
   const linkDialogRef = useRef(linkDialog);
   linkDialogRef.current = linkDialog;
@@ -79,11 +93,16 @@ export function HtmlTextEditor({ value, onChange, onSave, history: sharedHistory
 
   const rebuild = useCallback((source: string) => {
     disposeFrame.current();
+    const view = iframeRef.current?.contentWindow;
+    if (iframeRef.current?.contentDocument?.body?.hasAttribute("data-nautilo-html-picking") && view) {
+      scrollOnLoad.current = { x: view.scrollX, y: view.scrollY };
+    }
+    setPicked(undefined); setChoices([]); setFrameDoc(null);
     restoreInFrame.current = () => false;
     activeEditor.current = null;
     renderedSource.current = source;
     setActiveLabel(null); setError(null); setLinkDialog(null); setLinkError(null);
-    setFormatSelection(emptyHtmlFormattingSelection); setCanDeleteParagraph(false); pendingMarks.current = null;
+    setFormatSelection(emptyHtmlFormattingSelection); setDeletableKind(null); pendingMarks.current = null;
     const next = { model: createModel(source), identity: {}, generation: liveSession.current.generation + 1 };
     liveSession.current = next;
     setSession(next);
@@ -122,6 +141,41 @@ export function HtmlTextEditor({ value, onChange, onSave, history: sharedHistory
   }, [active, history, rebuild]);
   useEffect(() => () => disposeFrame.current(), []);
 
+  const togglePicking = () => {
+    const view = iframeRef.current?.contentWindow;
+    scrollOnLoad.current = view ? { x: view.scrollX, y: view.scrollY } : null;
+    setPicking(!picking);
+    rebuild(emittedSource.current);
+  };
+  const deletePicked = () => {
+    const model = liveSession.current.model;
+    if (!picked || model.source !== emittedSource.current || model.elements.get(picked.start) !== picked) return;
+    const source = model.source.slice(0, picked.start) + model.source.slice(picked.end);
+    emittedSource.current = source;
+    rebuild(source);
+    history.record(source);
+    callbacks.current.onChange(source);
+  };
+  useEffect(() => {
+    if (!frameDoc || !picked) return;
+    const node = frameDoc.querySelector(`[data-nautilo-html-source="${picked.start}"]`);
+    node?.setAttribute("data-nautilo-html-picked", "");
+    return () => node?.removeAttribute("data-nautilo-html-picked");
+  }, [frameDoc, picked]);
+  useEffect(() => {
+    if (!active) return;
+    const findKey = (event: KeyboardEvent) => {
+      if (!(event.metaKey || event.ctrlKey) || event.altKey || event.shiftKey || event.key.toLowerCase() !== "f") return;
+      event.preventDefault(); event.stopPropagation();
+      setFindOpen(true);
+      const input = container.current?.querySelector<HTMLInputElement>('input[aria-label="Find in document"]');
+      input?.focus(); input?.select();
+    };
+    const root = container.current?.closest("section") ?? container.current;
+    root?.addEventListener("keydown", findKey, true);
+    frameDoc?.addEventListener("keydown", findKey, true);
+    return () => { root?.removeEventListener("keydown", findKey, true); frameDoc?.removeEventListener("keydown", findKey, true); };
+  }, [active, frameDoc]);
   const initializeFrame = useCallback(() => {
     disposeFrame.current();
     const frame = iframeRef.current;
@@ -130,6 +184,28 @@ export function HtmlTextEditor({ value, onChange, onSave, history: sharedHistory
     const frameWindow = frame.contentWindow;
     const currentSession = liveSession.current;
     const model = currentSession.model;
+    setFrameDoc(doc);
+    if (scrollOnLoad.current) {
+      frameWindow.scrollTo(scrollOnLoad.current.x, scrollOnLoad.current.y);
+      scrollOnLoad.current = null;
+    }
+    if (picking) {
+      const stopPicking = installHtmlElementPicker(doc, model, (options, target) => {
+        setChoices(options); setPicked(target);
+      });
+      const shortcut = (event: KeyboardEvent) => {
+        if (!(event.metaKey || event.ctrlKey) || event.altKey) return;
+        const key = event.key.toLowerCase();
+        if (key === "s") callbacks.current.onSave?.();
+        else if (key === "y" || (key === "z" && event.shiftKey)) history.redo();
+        else if (key === "z") history.undo();
+        else return;
+        event.preventDefault(); event.stopPropagation();
+      };
+      doc.addEventListener("keydown", shortcut, true);
+      disposeFrame.current = () => { stopPicking(); doc.removeEventListener("keydown", shortcut, true); };
+      return;
+    }
     const edits = new Map<string, string>();
     const editors = new Map<HTMLElement, LexicalEditor>();
     const cleanups: Array<() => void> = [];
@@ -169,8 +245,8 @@ export function HtmlTextEditor({ value, onChange, onSave, history: sharedHistory
     const refreshFormatting = () => {
       if (linkDialogRef.current) return;
       const target = captureTarget();
-      if (!target) { pendingMarks.current = null; setFormatSelection(emptyHtmlFormattingSelection); setCanDeleteParagraph(false); return; }
-      setCanDeleteParagraph(!!target.region.paragraph);
+      if (!target) { pendingMarks.current = null; setFormatSelection(emptyHtmlFormattingSelection); setDeletableKind(null); return; }
+      setDeletableKind(target.region.deletableBlock?.kind ?? null);
       const pending = pendingMarks.current;
       if (!composition && pending && (pending.regionIndex !== target.regionIndex || pending.offset !== target.offsets.anchor || target.offsets.anchor !== target.offsets.focus)) pendingMarks.current = null;
       const selection = target.description.selection;
@@ -225,18 +301,18 @@ export function HtmlTextEditor({ value, onChange, onSave, history: sharedHistory
       }
       installModel(next, { regionIndex: target.regionIndex, ...offsets, scrollX: before.scrollX, scrollY: before.scrollY }, before, group);
     };
-    const removeParagraph = (target: Target, preferPrevious: boolean) => {
+    const removeBlock = (target: Target, preferPrevious: boolean) => {
       try {
         const { fresh, region } = freshRegion(emittedSource.current, target);
-        const result = deleteHtmlParagraph(fresh, emittedSource.current, region.id);
+        const result = deleteHtmlTextBlock(fresh, emittedSource.current, region.id);
         if (!result.ok) throw new Error(result.reason);
         const next = { model: createModel(result.source), identity: {}, generation: currentSession.generation };
-        const beforeCount = fresh.regions.filter(candidate => candidate.runs[0].startOffset < region.paragraph!.startOffset).length;
+        const beforeCount = fresh.regions.filter(candidate => candidate.runs[0].startOffset < region.deletableBlock!.startOffset).length;
         const regionIndex = preferPrevious && beforeCount > 0 ? beforeCount - 1 : Math.min(beforeCount, next.model.regions.length - 1);
         const neighbour = next.model.regions[regionIndex];
         const offset = regionIndex < beforeCount && neighbour ? neighbour.text.length : 0;
         installModel(next, neighbour ? { regionIndex, anchor: offset, focus: offset, scrollX: target.view.scrollX, scrollY: target.view.scrollY } : null, target.view);
-      } catch (caught) { setError(caught instanceof Error ? caught.message : "Could not delete this paragraph."); }
+      } catch (caught) { setError(caught instanceof Error ? caught.message : "Could not delete this text block."); }
     };
     const insertBreak = (soft: boolean) => {
       const target = captureTarget(true);
@@ -252,7 +328,7 @@ export function HtmlTextEditor({ value, onChange, onSave, history: sharedHistory
           scrollX: target.view.scrollX, scrollY: target.view.scrollY }, target.view);
       } catch (caught) { setError(caught instanceof Error ? caught.message : "Could not insert a break."); }
     };
-    deleteParagraphRef.current = () => { const target = captureTarget(); if (target && !linkDialogRef.current) removeParagraph(target, false); };
+    deleteBlockRef.current = () => { const target = captureTarget(); if (target && !linkDialogRef.current) removeBlock(target, false); };
     const restoreTarget = (target: Target) => {
       target.editor.update(() => { $setSelection($htmlTextSelectionAtOffsets(target.offsets.anchor, target.offsets.focus)); }, { discrete: true, tag: RESTORE_TAG });
       target.element.focus({ preventScroll: true }); frameWindow.scrollTo(target.view.scrollX, target.view.scrollY);
@@ -555,8 +631,8 @@ export function HtmlTextEditor({ value, onChange, onSave, history: sharedHistory
       }
       if ((event.key === "Backspace" || event.key === "Delete") && !event.metaKey && !event.ctrlKey && !event.altKey && !event.shiftKey) {
         const target = captureTarget();
-        if (target?.region.paragraph?.wholeRegion && !target.editor.getEditorState().read(() => $getRoot().getTextContent()) && !linkDialogRef.current) {
-          event.preventDefault(); event.stopPropagation(); removeParagraph(target, event.key === "Backspace"); return;
+        if (target?.region.deletableBlock?.kind === "paragraph" && target.region.deletableBlock.wholeRegion && !target.editor.getEditorState().read(() => $getRoot().getTextContent()) && !linkDialogRef.current) {
+          event.preventDefault(); event.stopPropagation(); removeBlock(target, event.key === "Backspace"); return;
         }
       }
       captureBeforeInput();
@@ -616,19 +692,28 @@ export function HtmlTextEditor({ value, onChange, onSave, history: sharedHistory
       pendingRestore.current = null;
     }
     refreshFormatting();
-  }, [history]);
+  }, [history, picking]);
   initializeFrameRef.current = initializeFrame;
 
   if (session.model.blockedReason) return <div className="p-4 text-sm text-foreground-muted">{session.model.blockedReason} Use its app or Source to edit this document.</div>;
   return (
-    <div className="flex h-full min-h-0 flex-col" data-testid="html-text-editor">
+    <div ref={container} className="flex h-full min-h-0 flex-col" data-testid="html-text-editor">
       <div className="flex flex-wrap items-center gap-2 border-b border-border px-3 py-2 text-xs text-foreground-muted">
-        <span>{activeLabel ? `Editing ${activeLabel}. Enter for a paragraph, Shift+Enter for a line break, Esc to finish.` : "Click text to edit. Tab moves between text areas."}</span>
+        <button ref={findButton} type="button" className="rounded border border-border px-2 py-1" aria-keyshortcuts="Control+f Meta+f" title="Find in document (⌘/Ctrl+F)" aria-expanded={findOpen} onClick={() => setFindOpen(!findOpen)}>Find</button>
+        <button type="button" className="rounded border border-border px-2 py-1 aria-pressed:bg-primary-muted" aria-pressed={picking} onClick={togglePicking}>Select element</button>
+        <span>{picking ? "Click an element to select it." : activeLabel ? `Editing ${activeLabel}. Enter for a paragraph, Shift+Enter for a line break, Esc to finish.` : "Click text to edit. Tab moves between text areas."}</span>
         <span className="ml-auto">Page scripts paused while editing.</span>
       </div>
+      {findOpen ? <HtmlDocumentFind doc={frameDoc} onClose={() => { setFindOpen(false); findButton.current?.focus(); }} /> : null}
+      {picking ? <label className="flex items-center gap-2 px-3 pt-2 text-xs">Selected element
+        <select disabled={!picked} value={picked?.start ?? ""} onChange={event => setPicked(choices.find(item => item.start === Number(event.target.value)))}>
+          {!picked && <option value="">Choose an element on the page</option>}
+          {choices.map((item, index) => <option key={item.start} value={item.start}>{item.label}{index ? " (enclosing)" : ""}</option>)}
+        </select>
+      </label> : null}
       <HtmlFormattingToolbar selection={formatSelection} onToggle={mark => formatting.current.toggle(mark)}
         canUndo={historyStatus.canUndo} canRedo={historyStatus.canRedo} onUndo={() => history.undo()} onRedo={() => history.redo()}
-        canDeleteParagraph={canDeleteParagraph} onDeleteParagraph={() => deleteParagraphRef.current()}
+        deletableKind={picking ? picked?.label.toLowerCase() ?? null : deletableKind} onDeleteBlock={picking ? deletePicked : () => deleteBlockRef.current()}
         onOpenLink={() => formatting.current.openLink()} linkDialog={linkDialog}
         onLinkUrlChange={url => { setLinkDialog(current => current ? { ...current, url, pageTarget: undefined } : null); setLinkError(null); }}
         onLinkPageTargetChange={offset => { setLinkDialog(current => current ? { ...current, pageTarget: offset,
